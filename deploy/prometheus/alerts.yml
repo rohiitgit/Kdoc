@@ -1,0 +1,66 @@
+groups:
+  - name: kdoc_queue
+    rules:
+      # Fires when the SLO is already breached: oldest pending doc has been
+      # waiting > 5 minutes. for: 2m = 4 consecutive 30s polls above threshold,
+      # avoiding transient spikes when the oldest doc finishes and MIN(created_at)
+      # jumps to the next one.
+      - alert: QueueLagHigh
+        expr: queue_lag_seconds > 300
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Queue lag exceeds 5 minutes"
+          description: >
+            queue_lag_seconds={{ $value | humanizeDuration }} — oldest pending
+            document has been waiting longer than the 300s SLO.
+
+      # Early-warning: fires when lag is growing faster than it is draining,
+      # before hitting the 300s hard threshold. delta() is correct for a Gauge
+      # (measures actual change); increase() over-counts for metrics that can
+      # decrease (e.g. when the oldest doc is processed and lag resets).
+      # delta > 60 over 5m ≈ 0.2 s/s growth rate — catches a partially-stalled
+      # queue. for: 5m requires the trend to be sustained, not a single bad poll.
+      - alert: QueueLagGrowing
+        expr: delta(queue_lag_seconds[5m]) > 60
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Queue lag is worsening"
+          description: >
+            queue_lag_seconds grew by {{ $value | humanizeDuration }} in the
+            last 5 minutes — queue is draining slower than it is filling.
+
+      # Fires when PEL exceeds 50% of cluster's max theoretical capacity.
+      # Multiplier 30 = StuckTimeout(120s) / P50(2s) × 0.5 headroom.
+      # for: 2m = 4 consecutive scrape cycles, suppresses transient reaper reclaim spikes.
+      - alert: PELStuck
+        expr: stream_pel_size > (sum(worker_parse_concurrency) * 30)
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "PEL exceeds dynamic threshold — consumers may be stuck"
+          description: >
+            stream_pel_size={{ $value }} exceeds sum(worker_parse_concurrency)*30.
+            Check for goroutine leaks, Redis connectivity issues, or slow PDFs.
+
+      # Recovery signal: fires when lag is actively draining after a high/growing period.
+      # Symmetric mirror of QueueLagGrowing: delta > 60 → problem, delta < -60 → recovery.
+      # Guard `queue_lag_seconds > 30` prevents noise from natural MIN(created_at) resets
+      # when the oldest doc finishes and lag jumps to the next-oldest doc.
+      # for: 2m (4 scrapes) = enough to confirm sustained drain without the 10m latency
+      # that for: 5m would impose (delta window already covers 5m of history).
+      # severity: info — positive signal only, no page.
+      - alert: QueueLagRecovering
+        expr: delta(queue_lag_seconds[5m]) < -60 and queue_lag_seconds > 30
+        for: 2m
+        labels:
+          severity: info
+        annotations:
+          summary: "Queue lag is recovering"
+          description: >
+            queue_lag_seconds={{ $value | humanizeDuration }} — lag dropped by more than
+            60s in the last 5 minutes. System is actively draining the backlog.

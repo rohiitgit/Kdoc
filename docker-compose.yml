@@ -1,0 +1,51 @@
+services:
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  api:
+    build:
+      context: .
+      target: api
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      - REDIS_ADDR=redis:6379
+      - DB_PATH=/app/data/kdoc.db
+    volumes:
+      - kdoc-data:/app/uploads
+      - kdoc-db:/app/data
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  worker:
+    build:
+      context: .
+      target: worker
+    restart: unless-stopped
+    ports:
+      - "9100:9100"
+    environment:
+      - REDIS_ADDR=redis:6379
+      - DB_PATH=/app/data/kdoc.db
+      - RECONCILE_STALE_THRESHOLD=15m
+      - MAX_PARSE_CONCURRENCY=4
+    volumes:
+      - kdoc-data:/app/uploads
+      - kdoc-db:/app/data
+    depends_on:
+      redis:
+        condition: service_healthy
+
+volumes:
+  kdoc-data:   # shared uploads directory
+  kdoc-db:     # SQLite database file

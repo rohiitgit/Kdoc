@@ -1,0 +1,19 @@
+# Binaries
+kdoc
+worker
+loadtest
+
+# SQLite database
+*.db
+*.db-shm
+*.db-wal
+
+# Uploaded files
+uploads/
+
+# Coverage and test output
+cover.out
+*.test
+
+# macOS
+.DS_Store
